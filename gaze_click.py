@@ -15,6 +15,7 @@ import time
 import tkinter as tk
 from focus_actions import user
 from pointer import center, gap, score
+from screens import scale_at
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OMNI_MODEL = os.path.join(ROOT, "models", "omniparser_icon_detect.onnx")
@@ -652,7 +653,7 @@ def find_candidates(gaze_pt, limit=len(KEYS), uia_timeout=UIA_TIMEOUT, info=None
     from mss import MSS
     from switcher import desktop_bounds
 
-    scale = max(1.0, (user.GetDpiForSystem() or 96) / 96.0)
+    scale = scale_at(gaze_pt)
     radius = round(SEARCH_RADIUS * scale)
     bounds = desktop_bounds()
     gx, gy = float(gaze_pt[0]), float(gaze_pt[1])
@@ -803,8 +804,7 @@ class CandidateOverlay:
             return
         from switcher import desktop_bounds
         bx0, by0, bx1, by1 = desktop_bounds()
-        dpi = user.GetDpiForSystem() or 96
-        scale = max(1.0, dpi / 96.0)
+        scale = scale_at(gaze_pt if gaze_pt is not None else center(items[0][1]))
         r_badge = max(11, round(12 * scale))
         pad = r_badge + round(16 * scale)
         pts = [center(r) for _, r in items]

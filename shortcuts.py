@@ -18,9 +18,11 @@ from gaze_click import (AUTO_TIMEOUT, KEYS, CandidateOverlay, HotkeyCapture,
                         VALID_DETECTORS, available_detectors, find_candidates, release_modifiers, ui_detector, use_detector)
 from i18n import VALID_LANGS, resolve_lang, tr
 from overlay import Overlay
+from phone_camera import FULL_FPS, IDLE_FPS, SIZES as PHONE_SIZES, PhoneCamera
 from pointer import GazePointer, HandNudge, center
 import gaze
-from switcher import click_at, desktop_bounds
+import screens
+from switcher import click_at, desktop_bounds, move_cursor
 from typing_guard import TypingGuard
 from ui_widgets import (ACCENT, BG, BORDER, BORDER_HI, CARD, CARD_2, DIM, IDLE,
                         LIVE, MUTED, TEXT, VIEWPORT_BG, WARN, Card, LiveDot,
@@ -544,11 +546,15 @@ DEFAULT_SETTINGS = {
     "lang": "auto",
     "debug_log_on": False,
     "cam_res": "auto",
+    "camera": "webcam",
+    "phone_ip": "",
+    "screens_off": [],
     "use_gpu_on": True,
     "detector": "aether",
     "zone_mode": "block",
 }
 VALID_CAM_RES = ("auto", "1080p", "720p", "480p")
+VALID_CAMERAS = ("webcam", "phone")
 VALID_ZONE_MODES = ("block", "palm")
 
 
@@ -606,6 +612,12 @@ def load_settings(path=SETTINGS_STORE):
             cfg["lang"] = raw["lang"]
         if raw.get("cam_res") in VALID_CAM_RES:
             cfg["cam_res"] = raw["cam_res"]
+        if raw.get("camera") in VALID_CAMERAS:
+            cfg["camera"] = raw["camera"]
+        if isinstance(raw.get("phone_ip"), str):
+            cfg["phone_ip"] = raw["phone_ip"]
+        if isinstance(raw.get("screens_off"), list):
+            cfg["screens_off"] = [s for s in raw["screens_off"] if isinstance(s, str)]
         if raw.get("detector") in VALID_DETECTORS:
             cfg["detector"] = raw["detector"]
         if raw.get("zone_mode") in VALID_ZONE_MODES:
@@ -615,9 +627,14 @@ def load_settings(path=SETTINGS_STORE):
     return cfg
 
 
-def park_cursor_pos(width, height):
+def park_cursor_pos(width, height, left=0, top=0):
     """Harmless right-edge midpoint away from close buttons, taskbar, and hot corners."""
-    return (max(0, int(width) - 1), max(0, int(height) // 2))
+    return (left + max(0, int(width) - 1), top + max(0, int(height) // 2))
+
+
+def screens_in_use(connected, off):
+    """The monitors to calibrate: all but the ones switched off, never none."""
+    return [s for s in connected if s.id not in off] or connected[:1]
 
 
 def should_park_cursor(current_pt, clicked_pt, max_move=16.0):
@@ -1248,9 +1265,19 @@ class Panel(tk.Tk):
         self.detector = saved["detector"]
         use_detector(self.detector)
         gaze.engine(use_gpu=self.use_gpu_on)
-        self.gaze_model = gaze.load()
+        self.camera = saved["camera"]
+        self.phone = PhoneCamera()
+        self.phone_ip = saved["phone_ip"]
+        self.phone_error = False
+        self.webcam_missing = False
+        self.screens_off = set(saved["screens_off"])
+        self.screens = screens.connected()
+        self.gaze_model = gaze.load(gaze.STORES[self.camera][0])
+        self.screens_covered = gaze.place(self.gaze_model, self.screens)
         self.calibrating = False
         self.cal = None
+        self.cal_plan = None
+        self.slow_poll_at = 0.
         self.testing_gaze = False
         self.test_gaze_pt = None
         self.test_smoother = gaze.Smoother(alpha=.30)
@@ -1260,7 +1287,7 @@ class Panel(tk.Tk):
         self.space_down = False
         self.face_rows = deque(maxlen=1200)
         self.smoother = gaze.Smoother()
-        self.drift = gaze.DriftCorrector(user.GetSystemMetrics(0) / 3840, gaze.DRIFT_STORE)
+        self.drift = gaze.DriftCorrector(user.GetSystemMetrics(0) / 3840, gaze.STORES[self.camera][1])
         if self.gaze_model is None:
             self.drift.reset()
         self.mouse_down = False
@@ -1268,7 +1295,7 @@ class Panel(tk.Tk):
         self.refine_state = None
         self.click_learn = None     # (time, x, y) of a mouse click to compare with the gaze
         self.own_click_at = -math.inf
-        self.pointer = GazePointer(self.outlines.put, on_click=self.drift.observe)
+        self.pointer = GazePointer(self.outlines.put, on_click=lambda jump, click: self.drift.observe(jump, click))
         self.cursor_state = None
         self.trail_ref = None
         self.trail_rev = 0
@@ -1351,6 +1378,8 @@ class Panel(tk.Tk):
         threading.Thread(target=self.dispatch,daemon=True).start()
         self.protocol("WM_DELETE_WINDOW",self.close)
         self.after(30,self.poll)
+        if self.camera == "phone":  # a page still open on the phone reconnects by itself first
+            self.after(8000, lambda: self.camera == "phone" and not self.camera_ready and self.show_phone_window())
 
     def t(self, _key, **fmt):
         return tr(self.lang, _key, **fmt)
@@ -1392,6 +1421,7 @@ class Panel(tk.Tk):
         self.test_gaze_btn.pack(side="left", fill="x", expand=True)
 
         tk.Frame(body, bg=BORDER, height=1).pack(fill="x", pady=(14, 10))
+        self._build_source_rows(body)
         r_gpu = tk.Frame(body, bg=BG)
         r_gpu.pack(fill="x", pady=(0, 10))
         _lbl(r_gpu, "lbl_use_gpu", font=ui_font(10), bg=BG, fg=TEXT).pack(side="left")
@@ -1417,6 +1447,201 @@ class Panel(tk.Tk):
                                        variant="keycap", bg=BG, padx=12, pady=5, radius=7,
                                        font=ui_font(9, "bold", mono=True))
         self.hint_key_btn.pack(side="right")
+
+    def _build_source_rows(self, body):
+        """Which camera watches the eyes, and which monitors the eyes are read on."""
+        r_cam = tk.Frame(body, bg=BG)
+        r_cam.pack(fill="x", pady=(0, 10))
+        self._lbl(r_cam, "lbl_camera", font=ui_font(10), bg=BG, fg=TEXT).pack(side="left")
+        tray = Card(r_cam, bg=CARD_2, border=BORDER, padx=2, pady=2)
+        tray.pack(side="right")
+        self.camera_buttons = {}
+        for kind in VALID_CAMERAS:
+            btn = PillButton(tray, self.t(f"cam_{kind}"), lambda k=kind: self.choose_camera(k),
+                             variant="segment", selected=(kind == self.camera),
+                             bg=CARD_2, padx=10, pady=3, radius=6, font=ui_font(8, "bold"))
+            btn.pack(side="left")
+            self.camera_buttons[kind] = btn
+
+        self.phone_slot = tk.Frame(body, bg=BG)  # keeps its place while the row inside comes and goes
+        self.phone_slot.pack(fill="x")
+        tk.Frame(self.phone_slot, bg=BG, height=1).pack()
+        self.phone_row = tk.Frame(self.phone_slot, bg=BG)
+        self.phone_label = tk.Label(self.phone_row, text="", font=ui_font(9), bg=BG, fg=MUTED, anchor="w")
+        self.phone_label.pack(side="left")
+        self.phone_btn = PillButton(self.phone_row, self.t("btn_phone_qr"), self.show_phone_window,
+                                    variant="secondary", bg=BG, padx=10, pady=4, radius=7, font=ui_font(8, "bold"))
+        self.phone_btn.pack(side="right")
+        self.phone_win = None
+
+        self.screens_slot = tk.Frame(body, bg=BG)
+        self.screens_slot.pack(fill="x")
+        self.screen_buttons = {}
+        self._build_screen_buttons()
+        self._refresh_phone_row()
+
+    def _build_screen_buttons(self):
+        """One button per monitor; a single monitor needs none."""
+        self._i18n_labels.pop("lbl_screens", None)
+        for child in self.screens_slot.winfo_children():
+            child.destroy()
+        self.screen_buttons = {}
+        tk.Frame(self.screens_slot, bg=BG, height=1).pack()
+        if len(self.screens) < 2:
+            return
+        row = tk.Frame(self.screens_slot, bg=BG)
+        row.pack(fill="x", pady=(0, 10))
+        self._lbl(row, "lbl_screens", font=ui_font(10), bg=BG, fg=TEXT).pack(side="left")
+        used = {s.id for s in screens_in_use(self.screens, self.screens_off)}
+        tray = tk.Frame(row, bg=BG)
+        tray.pack(side="right")
+        for number, s in enumerate(self.screens, 1):
+            btn = PillButton(tray, self._screen_name(number), lambda i=s.id: self.toggle_screen(i),
+                             variant="secondary", selected=s.id in used, bg=BG, padx=10, pady=4, radius=7,
+                             font=ui_font(8, "bold"))
+            btn.pack(side="left", padx=(6, 0))
+            btn.bind("<Enter>", lambda _, n=number: self._identify_screen(n), add="+")
+            self.screen_buttons[s.id] = btn
+
+    def _screen_name(self, number):
+        return self.t("screen_main" if self.screens[number - 1].primary else "screen_n", n=number)
+
+    def _identify_screen(self, number):
+        """Show the number on the monitor itself for a moment."""
+        if number > len(self.screens) or self.calibrating:
+            return
+        left, top, right, bottom = self.screens[number - 1].rect
+        self.overlay.show(self._screen_name(number), True, (left, top, right, bottom))
+
+    def toggle_screen(self, ident):
+        off = set(self.screens_off)
+        off.symmetric_difference_update({ident})
+        if all(s.id in off for s in self.screens):
+            self.result = self.t("msg_screen_last")
+            return
+        self.screens_off = off
+        used = {s.id for s in screens_in_use(self.screens, off)}
+        for key, btn in self.screen_buttons.items():
+            btn.style(selected=key in used, variant="secondary")
+        self.result = self.t("msg_screens")
+        self._save_settings()
+
+    def _watch_screens(self):
+        """Follow monitors that were plugged in, removed or rearranged while running."""
+        now = screens.connected()
+        if now == self.screens or self.calibrating or self.finish is not None:
+            return
+        moved = [(s.id, s.rect) for s in now] != [(s.id, s.rect) for s in self.screens]
+        self.screens = now
+        if not moved:
+            return  # only the taskbar changed
+        self.close_hints()
+        self.screens_covered = gaze.place(self.gaze_model, now)
+        if self.gaze_model is not None:
+            self.drift.reset()  # its samples are positions in the old arrangement
+        self._build_screen_buttons()
+        self._gaze_viz_state = None
+        self._refresh_gaze_status()
+
+    # ── iPhone as the camera ──
+
+    def choose_camera(self, kind):
+        if kind not in VALID_CAMERAS or self.calibrating or self.finish is not None:
+            return
+        if kind == self.camera and self.camera_ready:
+            return
+        self.toggle_test_gaze(False)
+        self.close_hints()
+        self.camera = kind
+        for k, btn in self.camera_buttons.items():
+            btn.style(selected=(k == kind), variant="segment")
+        self.result = self.t(f"msg_cam_{kind}")
+        self._save_settings()
+        self.camera_ready, self.toggle_ready = False, None  # None: refresh everything on the next poll
+        self.cam_reload.set()  # the camera thread also loads this camera's calibration
+        self._refresh_phone_row()
+        if kind == "phone":
+            self.show_phone_window()
+        elif self.phone_win is not None:
+            self.close_phone_window()
+
+    def _refresh_phone_row(self):
+        on = self.camera == "phone"
+        if on != bool(self.phone_row.winfo_manager()):
+            if on:
+                self.phone_row.pack(fill="x", pady=(0, 10))
+            else:
+                self.phone_row.pack_forget()
+        text, color = self._phone_status()
+        self.phone_label.configure(text=text, fg=color)
+
+    def _phone_status(self):
+        if self.phone_error:
+            return self.t("phone_no_lan"), WARN
+        if self.phone.connected:
+            return self.t("phone_on", fps=self.phone.measured_fps), LIVE
+        return self.t("phone_wait"), WARN
+
+    def show_phone_window(self):
+        if self.phone_win is not None:
+            self.phone_win.lift()
+            return
+        win = tk.Toplevel(self)
+        win.title(self.t("phone_title"))
+        win.configure(bg=BG, padx=20, pady=16)
+        win.resizable(False, False)
+        win.protocol("WM_DELETE_WINDOW", self.close_phone_window)
+        wrap = round(330 * dpi_scale(win))
+        tk.Label(win, text=self.t("phone_title"), font=ui_font(12, "bold"), bg=BG, fg=TEXT).pack(anchor="w")
+        qr = tk.Label(win, bg=BG, fg=MUTED, font=ui_font(9))
+        qr.pack(pady=12)
+        url = tk.Label(win, text="", font=ui_font(8, mono=True), bg=BG, fg=MUTED, wraplength=wrap, justify="center")
+        url.pack()
+        tk.Label(win, text=self.t("phone_steps"), font=ui_font(9), bg=BG, fg=TEXT, wraplength=wrap,
+                 justify="left").pack(anchor="w", pady=(12, 8))
+        state = tk.Label(win, text="", font=ui_font(9, "bold"), bg=BG, fg=WARN, wraplength=wrap, justify="left")
+        state.pack(anchor="w")
+        other = PillButton(win, self.t("btn_phone_other"), self.next_phone_address, variant="secondary", bg=BG,
+                           padx=10, pady=4, radius=7, font=ui_font(8, "bold"))
+        self.phone_win_auto = not self.camera_ready  # closes by itself once the phone sends images
+        self.phone_win, self.phone_view = win, {"qr": qr, "url": url, "state": state, "other": other, "shown": None}
+        self.after(50, lambda: self.apply_dwm_dark(win) if win.winfo_exists() else None)
+        self._refresh_phone_window()
+
+    def close_phone_window(self):
+        win, self.phone_win = self.phone_win, None
+        if win is not None:
+            win.destroy()
+
+    def next_phone_address(self):
+        """This PC is in several networks: try the QR code of the next one."""
+        ips = self.phone.addresses
+        if len(ips) > 1 and not self.calibrating:
+            self.phone_ip = ips[(ips.index(self.phone.ip) + 1) % len(ips)] if self.phone.ip in ips else ips[0]
+            self._save_settings()
+            self.camera_ready = False
+            self.cam_reload.set()
+
+    def _refresh_phone_window(self):
+        view = self.phone_view
+        url = self.phone.url
+        if url and url != view["shown"]:
+            import segno
+            code = segno.make(url, error="m")
+            cell = max(3, round(230 * dpi_scale(self) / (len(code.matrix) + 8)))
+            image = Image.new("L", (len(code.matrix[0]) + 8, len(code.matrix) + 8), 255)
+            for y, line in enumerate(code.matrix):
+                for x, dark in enumerate(line):
+                    if dark:
+                        image.putpixel((x + 4, y + 4), 0)
+            self._qr_photo = ImageTk.PhotoImage(image.resize((image.width * cell, image.height * cell), Image.NEAREST))
+            view["qr"].configure(image=self._qr_photo)
+            view["url"].configure(text=url)
+            view["shown"] = url
+        if len(self.phone.addresses) > 1 and not view["other"].winfo_manager():
+            view["other"].pack(anchor="e", pady=(8, 0))
+        text, color = self._phone_status()
+        view["state"].configure(text=text, fg=color)
 
     def _build_settings_window(self):
         win = tk.Toplevel(self)
@@ -1684,6 +1909,16 @@ class Panel(tk.Tk):
             w.configure(text=self.t(k))
         self.cal_btn.set_text(self.t("btn_calibrate"))
         self.test_gaze_btn.set_text(self.t("btn_stop_test" if self.testing_gaze else "btn_test_gaze"))
+        for kind, btn in self.camera_buttons.items():
+            btn.set_text(self.t(f"cam_{kind}"))
+        self.phone_btn.set_text(self.t("btn_phone_qr"))
+        self._refresh_phone_row()
+        for number, s in enumerate(self.screens, 1):
+            if s.id in self.screen_buttons:
+                self.screen_buttons[s.id].set_text(self._screen_name(number))
+        if self.phone_win is not None:
+            self.close_phone_window()
+            self.show_phone_window()
         self.mode_buttons[False].set_text(self.t("mode_alttab"))
         self.mode_buttons[True].set_text(self.t("mode_position"))
         self.hand_buttons["Right"].set_text(self.t("hand_right"))
@@ -1733,7 +1968,9 @@ class Panel(tk.Tk):
             if self.testing_gaze:
                 spot = (round((.04 + .92 * nx) * w), round((.06 + .88 * ny) * h))
         cap = self.t("viz_testing") if self.testing_gaze else (
-            self.t("viz_calibrated") if ready else self.t("viz_uncalibrated"))
+            self.t("viz_uncalibrated") if not ready
+            else self.t("viz_calibrated") if self.screens_covered >= len(screens_in_use(self.screens, self.screens_off))
+            else self.t("viz_partly", n=self.screens_covered, total=len(self.screens)))
         state = (look, spot, ready, cap)
         if state == self._gaze_viz_state:
             return
@@ -1847,7 +2084,7 @@ class Panel(tk.Tk):
     def _refresh_state_label(self):
         """The header says whether looking and pressing the hotkey will work right now."""
         if not self.camera_ready:
-            dot, key, fg = WARN, "preparing", MUTED
+            dot, key, fg = WARN, ("st_wait_phone" if self.camera == "phone" else "st_no_webcam" if self.webcam_missing else "preparing"), MUTED
         elif self.testing_gaze:
             dot, key, fg = LIVE, "st_gaze_testing", ACCENT
         elif self.gaze_model is None:
@@ -1890,6 +2127,9 @@ class Panel(tk.Tk):
             "lang": self.lang_pref,
             "debug_log_on": self.debug_log_on,
             "cam_res": self.cam_res,
+            "camera": self.camera,
+            "phone_ip": self.phone_ip,
+            "screens_off": sorted(self.screens_off),
             "use_gpu_on": self.use_gpu_on,
             "detector": self.detector,
             "zone_mode": self.zone_mode,
@@ -2006,8 +2246,8 @@ class Panel(tk.Tk):
         if not user.GetCursorPos(ctypes.byref(pt)):
             return
         if should_park_cursor((pt.x, pt.y), clicked_pt):
-            px, py = park_cursor_pos(user.GetSystemMetrics(0), user.GetSystemMetrics(1))
-            user.SetCursorPos(px, py)
+            left, top, right, bottom = screens.nearest(clicked_pt).rect
+            move_cursor(*park_cursor_pos(right - left, bottom - top, left, top))
 
     def start_bind_hint_key(self):
         if self.binding_hint_key:
@@ -2201,7 +2441,31 @@ class Panel(tk.Tk):
         self.result = self.t("msg_gesture_on" if self.enabled else "msg_gesture_off")
         self._refresh_run_state()
 
+    def _load_camera_calibration(self):
+        """Swap in the calibration of the chosen camera. Runs in the camera thread, between two frames."""
+        store, drift_store = gaze.STORES[self.camera]
+        model = gaze.load(store)
+        self.screens_covered = gaze.place(model, self.screens)
+        self.drift = gaze.DriftCorrector(self.drift.scale, drift_store)
+        if model is None:
+            self.drift.reset()
+        self.gaze_model = model
+        self.click_learn = None
+
+    def _open_phone(self):
+        self.phone_error = False
+        self.phone.size, self.phone.fps = PHONE_SIZES[self.cam_res], FULL_FPS
+        try:
+            self.phone.start(self.phone_ip)
+        except Exception as exc:
+            self.phone_error = True
+            self.diag.log(ev="phone_error", error=type(exc).__name__)
+        self.camera_mode = None
+        return self.phone, *self.phone.size, FULL_FPS
+
     def _open_camera(self, cv2):
+        if self.camera == "phone":
+            return self._open_phone()
         pref = self.cam_res
         cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
         backend = "DSHOW"
@@ -2238,7 +2502,8 @@ class Panel(tk.Tk):
             mp = mp_loader.load()
             import numpy as np
             grabber, cam_w, cam_h, cam_fps = self._open_camera(cv2)
-            idle_every = 12 if cam_fps >= 45 else IDLE_EVERY
+            source = self.camera
+            idle_every = 2 if source == "phone" else 12 if cam_fps >= 45 else IDLE_EVERY
             prev_loop_t = None
             last_hand_log = -math.inf
             recog = Gestures()
@@ -2300,15 +2565,35 @@ class Panel(tk.Tk):
                         click_rows.clear()
                     if self.cam_reload.is_set():
                         self.cam_reload.clear()
-                        self.camera_ready = False
+                        self.camera_ready = self.webcam_missing = False
                         grabber.release()
+                        if self.camera != source:
+                            source = self.camera
+                            self._load_camera_calibration()
+                            gaze_warmup.clear()
+                            hint_gaze_warmup.clear()
+                            field_gaze.clear()
+                            click_rows.clear()
                         grabber, cam_w, cam_h, cam_fps = self._open_camera(cv2)
-                        idle_every = 12 if cam_fps >= 45 else IDLE_EVERY
+                        idle_every = 2 if source == "phone" else 12 if cam_fps >= 45 else IDLE_EVERY
                         gaze_net.reset_filters()
                         motion_wake.reset()
                     ok, frame = grabber.read()
                     if not ok:
-                        raise RuntimeError("Camera frames unavailable")
+                        # A phone comes and goes (locked, out of range), and a PC may have no
+                        # webcam at all: wait for frames or for another camera to be chosen.
+                        if source == "phone":
+                            if not self.phone.connected:
+                                self.camera_ready = False
+                        else:
+                            if not self.webcam_missing:
+                                self.result = self.t("msg_no_webcam")
+                                grabber.release()
+                                self.toggle_ready = None  # refresh the header
+                            self.camera_ready, self.webcam_missing = False, True
+                            self.cam_reload.wait(.3)
+                        continue
+                    self.webcam_missing = False
                     # While paused or idle with no hand in view, skip most frames
                     # to save CPU — but wake IMMEDIATELY on the first frame motion appears.
                     need_hands = self.enabled and (self.swipe_on or self.pointer_hand_on)
@@ -2316,6 +2601,9 @@ class Panel(tk.Tk):
                             or self.drag_zone is not None or self.pointer.active or self.hint_gaze_req
                             or self.click_learn is not None)
                     now_read = time.monotonic()
+                    if source == "phone":
+                        self.phone.fps = FULL_FPS if busy or need_hands else IDLE_FPS
+                        self.camera_mode = (frame.shape[1], frame.shape[0], self.phone.measured_fps)
                     if not busy and (not self.enabled or not need_hands or now_read - seen > IDLE_AFTER):
                         woke = False
                         if self.enabled and need_hands:
@@ -2570,10 +2858,7 @@ class Panel(tk.Tk):
                             if need_test_gaze:
                                 pred = self.drift.apply(gaze.predict(self.gaze_model, row)[0])
                                 pt = self.test_smoother.step(pred)
-                                b = desktop_bounds()
-                                gx = max(b[0], min(b[2] - 1, float(pt[0])))
-                                gy = max(b[1], min(b[3] - 1, float(pt[1])))
-                                self.test_gaze_pt = (gx, gy)
+                                self.test_gaze_pt = screens.on_screen(pt)
                             if need_hint_gaze:
                                 cur_seq = self.hint_seq
                                 if cur_seq != hint_gaze_seq:
@@ -2583,7 +2868,7 @@ class Panel(tk.Tk):
                                 # Single frames scatter by ~170 px, so average 7; during brief CPU spikes, fire as soon as >=1
                                 # frame is ready past 0.28 s instead of stalling or timing out.
                                 if len(hint_gaze_warmup) >= 7 or (now - self.hint_gaze_since >= .28 and hint_gaze_warmup):
-                                    med = np.median(np.asarray(hint_gaze_warmup), axis=0)
+                                    med = screens.on_screen(screens.middle(hint_gaze_warmup))
                                     hint_gaze_warmup.clear()
                                     self.hint_gaze_req = False
                                     self.start_hint_search((float(med[0]), float(med[1])), seq=cur_seq)
@@ -2597,7 +2882,7 @@ class Panel(tk.Tk):
                                 if not self.pointer.jumped:
                                     gaze_warmup.append(pred)
                                     if len(gaze_warmup) >= 7:
-                                        med = np.median(np.asarray(gaze_warmup), axis=0)
+                                        med = screens.middle(gaze_warmup)
                                         self.pointer.gaze = self.smoother.step(med)
                                         gaze_warmup.clear()
                                 else:
@@ -2639,7 +2924,7 @@ class Panel(tk.Tk):
                     if change:
                         init_gaze = None
                         if change == "press" and len(gaze_warmup) >= 2:
-                            med = np.median(np.asarray(gaze_warmup), axis=0)
+                            med = screens.middle(gaze_warmup)
                             init_gaze = (float(med[0]), float(med[1]))
                         gaze_warmup.clear()
                         self.pointer_mode(change == "press", initial_gaze=init_gaze)
@@ -2709,7 +2994,7 @@ class Panel(tk.Tk):
                         if action in ("left", "right") and self.spatial_switch_on:
                             cmd = ("spatial", action)
                         elif action == "field" and field_gaze:
-                            med = np.median(np.asarray(field_gaze), axis=0)
+                            med = screens.middle(field_gaze)
                             cmd = ("field", (float(med[0]), float(med[1])))
                             field_gaze.clear()
                         try:
@@ -2757,44 +3042,57 @@ class Panel(tk.Tk):
         self.toggle_test_gaze(False)
         self.close_hints()
         self.end_finish()
-        width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+        self._watch_screens()
+        self.cal_plan = {"screens": screens_in_use(self.screens, self.screens_off), "index": 0, "parts": [], "failed": 0}
+        self.calibrating = True
+        self.calibrate_screen()
+
+    def calibrate_screen(self):
+        """Dots on one monitor. Every monitor gets its own turn, the main one first."""
+        plan = self.cal_plan
+        screen = plan["screens"][plan["index"]]
+        left, top, right, bottom = screen.rect
+        width, height = right - left, bottom - top
         win = tk.Toplevel(self)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.geometry(f"{width}x{height}+0+0")
+        win.geometry(f"{width}x{height}+{left}+{top}")
         # Mid grey: a dark screen lights the face differently and widens the pupils,
         # so what is learned on it does not hold on an ordinary desktop.
         canvas = tk.Canvas(win, bg=CAL_BG, highlightthickness=0, cursor="none")
         canvas.pack(fill="both", expand=True)
         win.bind("<Escape>", lambda e: self.finish_calibration(None))
         win.focus_force()
-        self.cal = {"win": win, "canvas": canvas, "size": (width, height), "samples": {}, "repeats": {}, "states": [],
+        # Sample positions are desktop pixels; "origin" is the monitor's corner.
+        self.cal = {"win": win, "canvas": canvas, "size": (width, height), "origin": (left, top), "screen": screen,
+                    "samples": {}, "repeats": {}, "states": [],
                     # Shuffled, so slow slouching during calibration is not learned as screen position.
                     "dots": random.sample(CALIBRATION, len(CALIBRATION))}
         self.face_rows.clear()
-        self.calibrating = True
-        canvas.create_text(width/2, height/2, fill=CAL_INK, font=ui_font(15), justify="center",
-                           text=self.t("cal_intro"))
-        self.after(2600, lambda: self.calibration_dot(0))
+        text = self.t("cal_intro")
+        if len(plan["screens"]) > 1:
+            text = self.t("cal_screen", cur=plan["index"] + 1, total=len(plan["screens"])) + "\n\n" + (
+                self.t("cal_intro") if plan["index"] == 0 else self.t("cal_next"))
+        canvas.create_text(width/2, height/2, fill=CAL_INK, font=ui_font(15), justify="center", text=text)
+        self.after(2600 if plan["index"] == 0 else 3200, lambda cal=self.cal: self.calibration_dot(0, cal=cal))
 
-    def calibration_dot(self, index, started=None):
-        cal = self.cal
-        if not self.calibrating or cal is None:
+    def calibration_dot(self, index, started=None, cal=None):
+        if not self.calibrating or cal is None or cal is not self.cal:
             return
+        width, height = cal["size"]
+        left, top = cal["origin"]
         if index == len(CALIBRATION) and "errors" not in cal:
             # Measure again the dots that do not fit the others: a blink, a glance
             # away or a missed face, and the area around them. The error itself is only logged, not shown.
-            scale_px = cal["size"][0] / 3840
-            again, cal["errors"] = gaze.dots_to_recheck(cal["samples"], scale_px)
-            cal["dots"] += [(x / cal["size"][0], y / cal["size"][1]) for x, y in again]
+            again, cal["errors"] = gaze.dots_to_recheck(cal["samples"], width / 3840)
+            cal["dots"] += [((x - left) / width, (y - top) / height) for x, y in again]
             started = None  # the check takes a moment; time the next dot from now
         if index == len(cal["dots"]):
             return self.finish_calibration(cal)
         now = time.monotonic()
         started = now if started is None else started
-        width, height = cal["size"]
         x, y = cal["dots"][index][0] * width, cal["dots"][index][1] * height
-        scale = self.winfo_fpixels("1i") / 96
+        scale = cal["screen"].scale
         r = 10 * scale + max(0., SETTLE - (now - started)) * 28 * scale
         c = cal["canvas"]
         c.delete("all")
@@ -2803,10 +3101,11 @@ class Panel(tk.Tk):
         c.create_text(width / 2, height / 2, fill="#5c5c60", font=ui_font(12),
                       text=self.t("cal_progress", cur=index + 1, total=len(cal["dots"])))
         if now - started < SETTLE + SAMPLE:
-            return self.after(30, lambda: self.calibration_dot(index, started))
+            return self.after(30, lambda: self.calibration_dot(index, started, cal))
         got = [item for item in list(self.face_rows) if started + SETTLE <= item[0] <= started + SETTLE + SAMPLE]
         rows = [item[1] for item in got]
         cal["states"].extend(item[2] for item in got)
+        x, y = x + left, y + top
         if index < len(CALIBRATION):
             cal["samples"][(x, y)] = rows
         else:
@@ -2815,41 +3114,68 @@ class Panel(tk.Tk):
                 cal["repeats"][dot] = rows
             elif rows:
                 cal["samples"][(x, y)] = rows  # a new point in a weak area
-        self.calibration_dot(index + 1)
+        self.calibration_dot(index + 1, cal=cal)
 
     def finish_calibration(self, cal):
-        self.calibrating = False
+        """One monitor is done, or was left with Esc (cal is None)."""
         current, self.cal = self.cal, None
+        plan = self.cal_plan
         if current:
             current["win"].destroy()
         if cal is None:
-            self.result = "Calibration canceled"
-            return
+            if not plan["parts"]:
+                self.calibrating = False
+                self.result = "Calibration canceled"
+                return
+            return self.next_calibration_screen()  # Esc on a further monitor only skips that one
         samples, scale_px = cal["samples"], cal["size"][0] / 3840
         for dot, rows in cal["repeats"].items():
             gaze.merge_repeat(samples, dot, rows, scale_px)
         if not all(samples.values()) or sum(map(len, samples.values())) < len(CALIBRATION) * 2:
+            if plan["parts"]:
+                plan["failed"] += 1
+                return self.next_calibration_screen()
+            self.calibrating = False
             self.result = "Calibration failed: face not found. Check light and camera view."
             self.visuals.put(("Calibration failed: face not found", False, None))
             return
         import numpy as np
-        self.gaze_model = gaze.fit(np.vstack(list(samples.values())),
-                                   np.vstack([np.tile(d, (len(r), 1)) for d, r in samples.items()]))
+        screen = cal["screen"]
+        plan["parts"].append((screen.id, screen.rect, np.vstack(list(samples.values())),
+                              np.vstack([np.tile(d, (len(r), 1)) for d, r in samples.items()])))
         after = gaze.dot_errors(samples)
-        self.diag.log(ev="gaze_cal", t=round(time.monotonic(), 3), state=[round(float(v), 4) for v in np.median(cal["states"], axis=0)],
+        self.diag.log(ev="gaze_cal", t=round(time.monotonic(), 3), screen=list(screen.rect), camera=self.camera,
+                      state=[round(float(v), 4) for v in np.median(cal["states"], axis=0)],
                       added=[[round(v) for v in d] for d in list(samples)[len(CALIBRATION):]], repeated=[[round(v) for v in d] for d in cal["repeats"]],
                       before=round(float(np.median(list(cal["errors"].values())))) if all(map(math.isfinite, cal["errors"].values())) else None,
                       after=round(float(np.median(list(after.values())))),
                       dots=[[round(d[0]), round(d[1]), round(e)] for d, e in after.items()])
-        self.drift.reset()
-        gaze.save(self.gaze_model)
-        self._refresh_gaze_status()
-        self.start_finish()
+        self.next_calibration_screen()
 
-    def start_finish(self):
-        """Four clicks on the ordinary desktop, with the hand on the mouse, take
+    def next_calibration_screen(self):
+        plan = self.cal_plan
+        plan["index"] += 1
+        if plan["index"] < len(plan["screens"]):
+            return self.calibrate_screen()
+        model = gaze.fit_screens(plan["parts"])
+        self.screens_covered = gaze.place(model, self.screens)
+        self.gaze_model = model
+        self.calibrating = False
+        self.drift.reset()
+        gaze.save(model, gaze.STORES[self.camera][0])
+        self._refresh_gaze_status()
+        if plan["failed"]:
+            self.result = self.t("msg_cal_partly")
+        done = {part[0] for part in plan["parts"]}
+        self.start_finish([s for s in plan["screens"] if s.id in done])
+
+    def start_finish(self, done):
+        """A few clicks on the ordinary desktop, with the hand on the mouse, take
         out the shift between the calibration screen and normal use."""
-        width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+        points = []
+        for number, s in enumerate(done):
+            left, top, right, bottom = s.rect
+            points += [(left + x * (right - left), top + y * (bottom - top)) for x, y in (FINISH if number == 0 else FINISH[1:3])]
         scale = self.winfo_fpixels("1i") / 96
         size = round(56 * scale)
         win = tk.Toplevel(self)
@@ -2860,16 +3186,16 @@ class Panel(tk.Tk):
         m, d = size / 2, 6 * scale
         canvas.create_oval(4, 4, size - 4, size - 4, outline=ACCENT, width=2)
         canvas.create_oval(m - d, m - d, m + d, m + d, fill=ACCENT, outline="")
-        self.finish = {"win": win, "index": 0, "size": size, "screen": (width, height),
+        self.finish = {"win": win, "index": 0, "size": size, "points": points,
                        "since": time.monotonic(), "clicked": None}
         canvas.bind("<Button-1>", self.finish_click)
         self.place_finish()
-        self.visuals.put((self.t("cal_finish"), True, None))
+        self.visuals.put((self.t("cal_finish", n=len(points)), True, None))
 
     def place_finish(self):
         f = self.finish
-        (x, y), (width, height), size = FINISH[f["index"]], f["screen"], f["size"]
-        f["win"].geometry(f"{size}x{size}+{round(x * width - size / 2)}+{round(y * height - size / 2)}")
+        (x, y), size = f["points"][f["index"]], f["size"]
+        f["win"].geometry(f"{size}x{size}+{round(x - size / 2)}+{round(y - size / 2)}")
         f["win"].lift()
         f["since"], f["clicked"] = time.monotonic(), None
 
@@ -2891,7 +3217,7 @@ class Panel(tk.Tk):
                 self.end_finish()
         elif self.click_learn is None or now - f["clicked"] > .6:
             f["index"] += 1
-            if f["index"] < len(FINISH):
+            if f["index"] < len(f["points"]):
                 self.place_finish()
             else:
                 self.end_finish()
@@ -2959,7 +3285,18 @@ class Panel(tk.Tk):
                 mode_txt = f"{cw}×{ch} · {cfps}fps"
                 self.cam_mode_label.configure(text=mode_txt)
             self._refresh_run_state()
+            self._refresh_gaze_status()
         self._animate_sleep()
+        if time.monotonic() >= self.slow_poll_at:
+            self.slow_poll_at = time.monotonic() + .5
+            self._watch_screens()
+            self._refresh_phone_row()
+            if self.camera == "phone" and self.camera_ready and self.camera_mode is not None:
+                self.cam_mode_label.configure(text="{}×{} · {}fps".format(*self.camera_mode))
+            if self.phone_win is not None:
+                self._refresh_phone_window()
+                if self.phone_win_auto and self.camera_ready:
+                    self.close_phone_window()
         for i,key in enumerate((0x77,0x78)):
             down = bool(user.GetAsyncKeyState(key) & 0x8000)
             if not self.binding_hint_key and down and not self.keys[i] and (i==0 or self.enabled):
@@ -3005,7 +3342,7 @@ class Panel(tk.Tk):
                     self.close_hints()
                 if not self.camera_ready and self.gaze_model is not None:
                     self.result = self.t("no_camera")
-                    self.overlay.notice(self.t("no_camera"), self.t("no_camera_tip"))
+                    self.overlay.notice(self.t("no_camera"), self.t("no_phone_tip" if self.camera == "phone" else "no_camera_tip"))
                 elif self.gaze_model is not None:
                     self.hint_no_face = 0
                     self.hint_gaze_req = True

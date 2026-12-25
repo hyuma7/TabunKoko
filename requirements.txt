@@ -6,3 +6,5 @@ numpy>=1.26,<2
 Pillow>=10,<13
 mss>=10.2,<11
 comtypes>=1.4,<2
+cryptography>=44,<47
+segno>=1.6,<2

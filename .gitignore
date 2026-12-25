@@ -24,3 +24,7 @@ models/*.safetensors
 demo-gaze/
 demo-motion/
 voice_lab/
+
+# Portable Python taken from the release ZIP, and the iPhone connection key
+python/
+phone_link/

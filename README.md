@@ -4,13 +4,17 @@
 
 ### Look, press Right Alt, press the letter. Clicked.
 
-**TabunKoko** (多分ココ, "probably here") puts click hints only where you're looking.<br>It works with an ordinary webcam and saves you all those little trips to the mouse.
+**TabunKoko** (多分ココ, "probably here") puts click hints only where you're looking.<br>It works with an ordinary webcam or your iPhone and saves you all those little trips to the mouse.
 
-<a href="../../releases"><img alt="release: v0.1.1" src="https://img.shields.io/badge/release-v0.1.1-f5d758?style=flat-square&labelColor=14110a"></a> <a href="licenses/THIRD_PARTY_NOTICES.md"><img alt="license: non-commercial" src="https://img.shields.io/badge/license-non--commercial-f5d758?style=flat-square&labelColor=14110a"></a> <img alt="Windows: 10 / 11" src="https://img.shields.io/badge/Windows-10_%2F_11-f5d758?style=flat-square&labelColor=14110a"> <img alt="Python: 3.11" src="https://img.shields.io/badge/Python-3.11-f5d758?style=flat-square&labelColor=14110a&logo=python&logoColor=f5d758"> <img alt="camera: any webcam" src="https://img.shields.io/badge/camera-any_webcam-f5d758?style=flat-square&labelColor=14110a"> <a href="https://github.com/ut-vision/UniGaze"><img alt="eye tracking: UniGaze" src="https://img.shields.io/badge/eye_tracking-UniGaze-f5d758?style=flat-square&labelColor=14110a"></a> <img alt="runs: 100% on your PC" src="https://img.shields.io/badge/runs-100%25_on_your_PC-f5d758?style=flat-square&labelColor=14110a">
+<a href="https://github.com/raspy135/TabunKoko/releases"><img alt="release: v0.1.1" src="https://img.shields.io/badge/release-v0.1.1-f5d758?style=flat-square&labelColor=14110a"></a> <a href="licenses/THIRD_PARTY_NOTICES.md"><img alt="license: non-commercial" src="https://img.shields.io/badge/license-non--commercial-f5d758?style=flat-square&labelColor=14110a"></a> <img alt="Windows: 10 / 11" src="https://img.shields.io/badge/Windows-10_%2F_11-f5d758?style=flat-square&labelColor=14110a"> <img alt="Python: 3.11" src="https://img.shields.io/badge/Python-3.11-f5d758?style=flat-square&labelColor=14110a&logo=python&logoColor=f5d758"> <img alt="camera: webcam or iPhone" src="https://img.shields.io/badge/camera-webcam_or_iPhone-f5d758?style=flat-square&labelColor=14110a"> <a href="https://github.com/ut-vision/UniGaze"><img alt="eye tracking: UniGaze" src="https://img.shields.io/badge/eye_tracking-UniGaze-f5d758?style=flat-square&labelColor=14110a"></a> <img alt="runs: 100% on your PC" src="https://img.shields.io/badge/runs-100%25_on_your_PC-f5d758?style=flat-square&labelColor=14110a">
 
-[**Download**](../../releases) · [Get started](#get-started) · [Troubleshooting](#troubleshooting) · [Hand gestures](#bonus-hand-gestures)
+[Get started](#get-started) · [Troubleshooting](#troubleshooting) · [Hand gestures](#bonus-hand-gestures)
 
 </div>
+
+> [!NOTE]
+> This is a fork of [raspy135/TabunKoko](https://github.com/raspy135/TabunKoko). It adds **[iPhone as the camera](#iphone-as-the-camera)** over your local network and **[full multi-monitor support](#several-monitors)**.
+> 日本語: [raspy135/TabunKoko](https://github.com/raspy135/TabunKoko) のフォークです。**iPhone をカメラにする機能**（同じ Wi-Fi 内・アプリ不要）と、**複数モニターでの視線入力**を追加しています。
 
 ---
 
@@ -26,26 +30,58 @@ Press <kbd>Right Alt</kbd> again to rescan, or <kbd>Esc</kbd> to cancel. It work
 
 ## Get started
 
-1. Download **TabunKoko-win64.zip** from [Releases](../../releases), right-click it and choose "Extract All"
-2. Double-click **Start.cmd** (no Python needed)
-3. Press **Calibrate** once and follow the dots, about 55 seconds. When the header says "Ready", you're set
+This fork has no ready-made ZIP yet, so it runs from source with [Python 3.11](https://www.python.org/downloads/release/python-3119/) (64-bit).
+
+1. Download this repository (Code → Download ZIP) and extract it
+2. Download **TabunKoko-win64.zip** from the [original releases](https://github.com/raspy135/TabunKoko/releases) and copy only its `models` folder into this folder
+3. Double-click **Start.cmd**. The first start installs the required packages
+4. Choose **Webcam** or **iPhone** next to "Camera"
+5. Press **Calibrate** and follow the dots, about 55 seconds per monitor. When the header says "Ready", you're set
 
 > [!TIP]
 > Hints may land a little off right after calibration. TabunKoko learns from where you click and corrects itself as you use it.
 
-You need 64-bit Windows 10 or 11 and a webcam. The hotkey, GPU use and gaze settings are all in the main window.
+You need 64-bit Windows 10 or 11 and a webcam or an iPhone. The hotkey, GPU use and gaze settings are all in the main window.
+
+## iPhone as the camera
+
+No app and no cable: the iPhone opens a web page from your PC and sends its camera image over your own Wi-Fi.
+
+1. Connect the iPhone to the same network as the PC and choose **iPhone** next to "Camera"
+2. Scan the QR code with the Camera app
+3. Safari warns that the connection is not private, because your PC made the certificate itself. Choose **Show Details**, **visit this website** and confirm
+4. Tap **Start camera** and allow it
+5. Fix the iPhone sideways in front of you at about eye level, then calibrate
+
+- Keep the page open; the screen stays awake. **Dim the screen** turns it black while it keeps sending. A charger is a good idea.
+- After a restart of TabunKoko or a short disconnect, an open page reconnects by itself.
+- The webcam and the iPhone have separate calibrations. Calibrate again when you place the iPhone somewhere else.
+- It sends 30 images a second while your eyes or hands are needed and 10 while idle.
+- Android phones with a current browser should work too, but this is untested.
+
+## Several monitors
+
+- **Calibrate** visits every monitor in turn, the main one first. <kbd>Esc</kbd> on a further monitor skips just that one.
+- Turn monitors on or off under "Monitors to use". Point at a number to see which monitor it is.
+- Each monitor has its own gaze model, so side monitors may be turned towards you and have another size, resolution or scaling.
+- If you rearrange the monitors in Windows or change their resolution, the calibration moves along. If you move them on your desk, calibrate again.
+- Put the camera where it sees your face while you look at any of the monitors.
 
 ## Troubleshooting
 
 | What you see | What to do |
 |---|---|
+| The page doesn't open on the iPhone | Check that both are in the same Wi-Fi (not a guest network), and allow Python in the Windows firewall for the current network type. With several networks, press "Try another network" |
+| "iPhone: not connected" | Unlock the iPhone and return to the page in Safari |
 | "Windows protected your PC" | Choose "More info", then "Run anyway". It appears because the app isn't signed |
 | "Can't see your face" | Check where your camera is pointing |
 | Letters show up in the wrong place | Keep using it for a bit, or calibrate again |
 
 ## Privacy
 
-Camera video and screen images are **processed only on your PC and are never saved or sent**. The app makes no network connections while it runs.
+Camera video and screen images are **processed only on your PC and are never saved or sent to anyone**. With a webcam, the app makes no network connections while it runs.
+
+With **iPhone** as the camera, the images travel from the iPhone straight to your PC, encrypted, inside your local network. While this is on, the PC listens on one private address (port 8443), never on a public one, and accepts images only with the random key in the QR code. The key and certificate are in the `phone_link` folder; delete it to make a new QR code. Don't share the QR code: whoever has it and is in your network could send images to the app.
 
 To uninstall, delete the folder. If its path contains non-English characters, TabunKoko also copies about 16 MB of recognition files to `C:\ProgramData\TabunKoko`, so delete that too.
 
@@ -75,10 +111,10 @@ Turn gestures on or off with the button at the top right of the main window or <
 - Look clearly somewhere else for 0.5 seconds and the cursor jumps again, but not while your hand is moving.
 - Close or lower your hand to stop. Without calibration, it still works as a hand-only pointer.
 
-**Calibration.** You look at 25 points in random order, plus up to 4 extra checks around any that were off. Then you look at and click 4 points on your normal screen. You can move your head naturally.
+**Calibration.** On each monitor you look at 25 points in random order, plus up to 4 extra checks around any that were off. Then you look at and click a few points on your normal screens. You can move your head naturally.
 
-- Only numbers are saved, in `gaze_unigaze.json`. No images.
-- When your posture changes, the app corrects the shift using your normal mouse clicks and hint clicks, stored as numbers in `gaze_unigaze_drift.json`.
+- Only numbers are saved, in `gaze_unigaze.json` (`gaze_unigaze_phone.json` for the iPhone). No images.
+- When your posture changes, the app corrects the shift using your normal mouse clicks and hint clicks, stored as numbers in `gaze_unigaze_drift.json` or `gaze_unigaze_phone_drift.json`.
 - To fix a shift right away, look at the cursor during "Test gaze" and press <kbd>Space</kbd>.
 
 **Good to know**
@@ -99,9 +135,9 @@ TabunKoko is free for **non-commercial use only**. The gaze model, [UniGaze](htt
 
 <br>
 
-The ZIP is all you need for normal use. To run the code you need 64-bit Windows and Python 3.11.
+To run the code you need 64-bit Windows and Python 3.11.
 
-1. The two models aren't in this repository. Copy the `models` folder from the release ZIP into this folder
+1. The two models aren't in this repository. Copy the `models` folder from the [original release ZIP](https://github.com/raspy135/TabunKoko/releases) into this folder
 2. Run `Start.cmd`. The first run installs the required packages, and that is the only time it goes online
 
 The app starts from `shortcuts.py`. To run the tests and build the ZIP:

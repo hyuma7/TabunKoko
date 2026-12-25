@@ -13,6 +13,7 @@ import os
 import threading
 import time
 from focus_actions import user
+from screens import on_screen, scale_at
 
 RADIUS = 260        # px around the aim point to screenshot when UI Automation has nothing
 STICKY = 110        # px a new target must win by before the cursor moves on
@@ -228,7 +229,7 @@ class GazePointer:
         with self.lock:
             bounds = self._bounds()
             if initial_gaze is not None:
-                aim = clamp(initial_gaze, bounds)
+                aim = self._visible(clamp(initial_gaze, bounds))
                 user.SetCursorPos(round(aim[0]), round(aim[1]))
                 self.aim, self.gaze, self.target, self.away_since = aim, initial_gaze, None, None
                 self.last_jump = aim
@@ -285,6 +286,11 @@ class GazePointer:
                 return screen
         return visible_part((r.left, r.top, r.right, r.bottom), screen)
 
+    @staticmethod
+    def _visible(point):
+        """Keep the aim out of the empty corners between monitors of different sizes."""
+        return on_screen(point)
+
     def _record(self, now, aim, target):
         history = getattr(self, "history", None)
         if history is None:
@@ -294,7 +300,7 @@ class GazePointer:
             history.popleft()
 
     def _put(self, x, y, now=None):
-        x, y = clamp((x, y), self._bounds())
+        x, y = self._visible(clamp((x, y), self._bounds()))
         self.aim = (x, y)
         now = time.monotonic() if now is None else now
         self._record(now, self.aim, self.target)
@@ -510,7 +516,7 @@ class GazePointer:
         x1, y1 = min(screen[2], point[0] + RADIUS), min(screen[3], point[1] + RADIUS)
         if x1 - x0 < 40 or y1 - y0 < 40:
             return []
-        scale = (user.GetDpiForSystem() or 96) / 96
+        scale = scale_at(point)
         try:
             return visual_boxes(capture.grab((x0, y0, x1, y1)), (x0, y0), scale)
         except Exception:

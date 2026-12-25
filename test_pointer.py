@@ -319,6 +319,7 @@ def frozen_pointer():
     p.frozen_until = math.inf              # never touches the real cursor
     p.lock = threading.Lock()
     p._bounds = lambda: (0, 0, 3840, 2160)  # not the real active window
+    p._visible = lambda point: point       # nor the real monitors
     p.drift = (0., 0., 0.)
     p.auto_rejump = False
     p.constrain_to_window = False

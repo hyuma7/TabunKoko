@@ -103,9 +103,20 @@ def is_task_view_open():
     return False
 
 
+def move_cursor(x, y):
+    """SetCursorPos that also lands exactly on a monitor with another display scaling.
+
+    Crossing between such monitors, Windows can misplace the first move."""
+    target, now = (round(x), round(y)), w.POINT()
+    for _ in range(2):
+        user.SetCursorPos(*target)
+        if not user.GetCursorPos(ctypes.byref(now)) or (now.x, now.y) == target:
+            break
+
+
 def click_at(x, y):
     """Move cursor to (x, y) and send a left click with brief XAML settle pauses."""
-    user.SetCursorPos(round(x), round(y))
+    move_cursor(x, y)
     time.sleep(.015)
     user.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
     time.sleep(.025)

@@ -15,6 +15,9 @@ import numpy as np
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STORE = os.path.join(ROOT, "gaze_unigaze.json")
 DRIFT_STORE = os.path.join(ROOT, "gaze_unigaze_drift.json")
+# Each camera sees the face from its own place, so each one keeps its own calibration.
+STORES = {"webcam": (STORE, DRIFT_STORE),
+          "phone": (os.path.join(ROOT, "gaze_unigaze_phone.json"), os.path.join(ROOT, "gaze_unigaze_phone_drift.json"))}
 
 VERSION = 7  # UniGaze (12-d ray); older calibrations are ignored
 
@@ -739,8 +742,83 @@ def _prep_model(model):
     return cache
 
 
+def _aim_features(f):
+    """The features that tell which way the user looks, for choosing the monitor."""
+    f = np.atleast_2d(f).astype(np.float64)
+    return f[:, :2] if f.shape[1] == 12 else f[:, [0, 1, 3, 4]]
+
+
+def _fit_aim(rows, targets, rect):
+    """Straight-line map from gaze features to a position on the monitor, 0..1 inside it.
+
+    Coarse, but unlike the exact model it stays sensible far outside the monitor,
+    so it can answer "is the user looking at this one at all?".
+    """
+    dots, group = np.unique(np.asarray(targets, np.float64), axis=0, return_inverse=True)
+    group = group.ravel()
+    x = np.array([np.median(_aim_features(rows)[group == i], axis=0) for i in range(len(dots))])
+    mean, scale = x.mean(0), np.maximum(x.std(0), 1e-6)
+    z = np.column_stack([np.ones(len(x)), (x - mean) / scale])
+    size = np.array([rect[2] - rect[0], rect[3] - rect[1]], np.float64)
+    reg = np.diag([0.] + [.01 * len(x)] * x.shape[1])
+    w = np.linalg.solve(z.T @ z + reg, z.T @ ((dots - np.array(rect[:2])) / size))
+    return {"mean": mean.tolist(), "scale": scale.tolist(), "w": w.tolist()}
+
+
+def fit_screens(parts):
+    """One calibration for several monitors.
+
+    `parts` is a list of (monitor id, rect, rows, targets). Every monitor gets its
+    own model, because side monitors are usually turned towards the user and have
+    other sizes: no single smooth map covers them well.
+    """
+    screens = []
+    for ident, rect, rows, targets in parts:
+        rows, targets = np.asarray(rows, np.float64), np.asarray(targets, np.float64)
+        screens.append({"id": ident, "rect": [int(v) for v in rect], "model": fit(rows, targets),
+                        "aim": _fit_aim(rows, targets, rect)})
+    return {"version": VERSION, "kind": "screens", "screens": screens}
+
+
+def place(model, connected):
+    """Match a calibration with the monitors connected now; returns how many it covers.
+
+    A monitor that was moved or got another resolution keeps its calibration, one
+    that is gone is ignored. Calibrations of older versions cover the main monitor.
+    """
+    if model is None:
+        return 0
+    if model.get("kind") != "screens":
+        return min(1, len(connected))
+    now = {s.id: s.rect for s in connected}
+    matched = [(s, now[s["id"]]) for s in model["screens"] if s["id"] in now]
+    # Nothing recognized (e.g. another graphics port): trust the old positions.
+    model["_placed"] = matched or [(s, s["rect"]) for s in model["screens"]]
+    return len(matched)
+
+
+def _predict_screens(model, f):
+    placed = model.get("_placed") or [(s, s["rect"]) for s in model["screens"]]
+    guesses, away = [], []
+    for screen, rect in placed:
+        old = np.asarray(screen["rect"], np.float64)
+        new = np.asarray(rect, np.float64)
+        size = new[2:] - new[:2]
+        guesses.append((predict(screen["model"], f) - old[:2]) / (old[2:] - old[:2]) * size + new[:2])
+        aim = screen["aim"]
+        z = (_aim_features(f) - np.asarray(aim["mean"])) / np.asarray(aim["scale"])
+        spot = np.column_stack([np.ones(len(z)), z]) @ np.asarray(aim["w"])
+        miss = np.linalg.norm((spot - np.clip(spot, 0., 1.)) * size, axis=1)
+        # Inside two at once (overlap by estimation error): the more central one.
+        away.append(miss + 1e-3 * np.abs(spot - .5).max(axis=1))
+    chosen = np.argmin(np.asarray(away), axis=0)
+    return np.asarray(guesses)[chosen, np.arange(len(chosen))]
+
+
 def predict(model, f):
     f = np.atleast_2d(f)
+    if model.get("kind") == "screens":
+        return _predict_screens(model, f)
     if model.get("kind") == "svr":
         sv_x, alpha_x, rho_x, sv_y, alpha_y, rho_y, gamma, t_min, t_span = _prep_model(model)
         x = f.astype(np.float32)
@@ -768,9 +846,12 @@ def predict(model, f):
 
 
 def save(model, path=STORE):
-    plain = {k: v for k, v in model.items() if not k.startswith("_")}
+    def plain(value):  # without the numpy caches
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items() if not k.startswith("_")}
+        return [plain(v) for v in value] if isinstance(value, list) and value and isinstance(value[0], dict) else value
     with open(path, "w", encoding="utf-8") as out:
-        json.dump(plain, out)
+        json.dump(plain(model), out)
 
 
 def load(path=STORE):
