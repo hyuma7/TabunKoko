@@ -2,30 +2,29 @@
 
 <img src="assets/header.svg" alt="TabunKoko" width="820">
 
-### 👀 Look, press Right Alt, press the letter. Clicked.
+### Look, press Right Alt, press the letter. Clicked.
 
 **TabunKoko** (多分ココ, "probably here") puts click hints only where you're looking.<br>It works with an ordinary webcam and saves you all those little trips to the mouse.
 
 <a href="../../releases"><img alt="release: v0.1.0" src="https://img.shields.io/badge/release-v0.1.0-f5d758?style=flat-square&labelColor=14110a"></a> <a href="licenses/THIRD_PARTY_NOTICES.md"><img alt="license: non-commercial" src="https://img.shields.io/badge/license-non--commercial-f5d758?style=flat-square&labelColor=14110a"></a> <img alt="Windows: 10 / 11" src="https://img.shields.io/badge/Windows-10_%2F_11-f5d758?style=flat-square&labelColor=14110a"> <img alt="Python: 3.11" src="https://img.shields.io/badge/Python-3.11-f5d758?style=flat-square&labelColor=14110a&logo=python&logoColor=f5d758"> <img alt="camera: any webcam" src="https://img.shields.io/badge/camera-any_webcam-f5d758?style=flat-square&labelColor=14110a"> <a href="https://github.com/ut-vision/UniGaze"><img alt="eye tracking: UniGaze" src="https://img.shields.io/badge/eye_tracking-UniGaze-f5d758?style=flat-square&labelColor=14110a"></a> <img alt="runs: 100% on your PC" src="https://img.shields.io/badge/runs-100%25_on_your_PC-f5d758?style=flat-square&labelColor=14110a">
 
-[**⬇️ Download**](../../releases) · [Get started](#-get-started) · [Troubleshooting](#-troubleshooting) · [Hand gestures](#-bonus-hand-gestures)
+[**Download**](../../releases) · [Get started](#get-started) · [Troubleshooting](#troubleshooting) · [Hand gestures](#bonus-hand-gestures)
 
 </div>
 
 ---
 
-## 👀 How it works
+## How it works
 
 | 1. Look | 2. Right Alt | 3. Press the letter |
 |:---:|:---:|:---:|
-| 👀 | <kbd>Right Alt</kbd> | <kbd>A</kbd> |
 | at the thing you<br>want to click | letters appear only<br>around your gaze | always just one letter,<br>and it clicks |
 
 A webcam can't tell exactly which button you're looking at, so TabunKoko doesn't pretend to know. **Your eyes narrow it down to "probably around here", and one key picks the target.**
 
 Press <kbd>Right Alt</kbd> again to rescan, or <kbd>Esc</kbd> to cancel. It works across Windows, not only in the browser.
 
-## 🚀 Get started
+## Get started
 
 1. Download **TabunKoko-win64.zip** from [Releases](../../releases), right-click it and choose "Extract All"
 2. Double-click **Start.cmd** (no Python needed)
@@ -36,7 +35,7 @@ Press <kbd>Right Alt</kbd> again to rescan, or <kbd>Esc</kbd> to cancel. It work
 
 You need 64-bit Windows 10 or 11 and a webcam. The hotkey, GPU use and gaze settings are all in the main window.
 
-## 🩹 Troubleshooting
+## Troubleshooting
 
 | What you see | What to do |
 |---|---|
@@ -44,13 +43,13 @@ You need 64-bit Windows 10 or 11 and a webcam. The hotkey, GPU use and gaze sett
 | "Can't see your face" | Check where your camera is pointing |
 | Letters show up in the wrong place | Keep using it for a bit, or calibrate again |
 
-## 🔒 Privacy
+## Privacy
 
 Camera video and screen images are **processed only on your PC and are never saved or sent**. The app makes no network connections while it runs.
 
 To uninstall, delete the folder. If its path contains non-English characters, TabunKoko also copies about 16 MB of recognition files to `C:\ProgramData\TabunKoko`, so delete that too.
 
-## ✋ Bonus: hand gestures
+## Bonus: hand gestures
 
 You can also switch windows by swiping your hand in front of the camera. Gestures are off until you turn them on.
 
@@ -91,12 +90,12 @@ Turn gestures on or off with the button at the top right of the main window or <
 
 </details>
 
-## 📜 License
+## License
 
 TabunKoko is free for **non-commercial use only**. The gaze model, [UniGaze](https://github.com/ut-vision/UniGaze), doesn't allow commercial use, so you can't use TabunKoko commercially or sell it. Buttons are detected with [AetherUI](https://github.com/minpeter/aether) (Apache-2.0). Terms and authors are in [THIRD_PARTY_NOTICES.md](licenses/THIRD_PARTY_NOTICES.md).
 
 <details>
-<summary><b>🔧 Run from source</b></summary>
+<summary><b>Run from source</b></summary>
 
 <br>
 
