@@ -1,0 +1,26 @@
+# Python virtual environment, builds & bytecode
+.venv/
+dist/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Personal runtime data & logs (never commit)
+gaze.json
+gaze_*.json
+settings.json
+ignore_zones.json
+gesture_log.jsonl
+
+# Downloaded third-party model weights
+models/*.onnx
+models/*/
+models/*.mnn
+models/*.pt
+models/*.pth
+models/*.safetensors
+
+# Promo video sources and the voice input experiment (kept locally only)
+demo-gaze/
+demo-motion/
+voice_lab/

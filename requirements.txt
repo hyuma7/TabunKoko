@@ -1,0 +1,8 @@
+mediapipe==0.10.21
+protobuf==4.25.9
+onnxruntime-directml>=1.20,<2
+opencv-contrib-python==4.11.0.86
+numpy>=1.26,<2
+Pillow>=10,<13
+mss>=10.2,<11
+comtypes>=1.4,<2
