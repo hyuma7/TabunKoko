@@ -19,13 +19,13 @@ def jpeg(value, size=(64, 36)):
 class Addresses(unittest.TestCase):
     def test_only_home_networks(self):
         self.assertTrue(all(map(is_home_address, ("192.168.0.5", "10.1.2.3", "172.20.0.1"))))
-        for ip in ("203.0.113.9", "8.8.8.8", "100.91.0.1", "169.254.3.4", "127.0.0.1", "172.32.0.1", "::1", "x"):
+        for ip in ("203.0.113.9", "8.8.8.8", "100.64.0.1", "169.254.3.4", "127.0.0.1", "172.32.0.1", "::1", "x"):
             self.assertFalse(is_home_address(ip), ip)
 
     def test_public_default_route_is_never_offered(self):
-        ips = ["203.0.113.9", "172.30.96.1", "192.168.0.133", "100.91.74.101", "192.168.0.133"]
-        self.assertEqual(rank_addresses(ips, "203.0.113.9"), ["192.168.0.133", "172.30.96.1"])
-        self.assertEqual(rank_addresses(ips, "172.30.96.1")[0], "172.30.96.1")
+        ips = ["203.0.113.9", "172.30.0.1", "192.168.1.20", "100.64.0.7", "192.168.1.20"]
+        self.assertEqual(rank_addresses(ips, "203.0.113.9"), ["192.168.1.20", "172.30.0.1"])
+        self.assertEqual(rank_addresses(ips, "172.30.0.1")[0], "172.30.0.1")
         self.assertEqual(rank_addresses(["203.0.113.9"]), [])
 
 
