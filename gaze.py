@@ -797,6 +797,15 @@ def place(model, connected):
     return len(matched)
 
 
+def covers(model, point, connected):
+    """Is point on a calibrated monitor? Clicks elsewhere say nothing about the calibration."""
+    if model.get("kind") == "screens":
+        rects = [rect for _, rect in model.get("_placed") or [(s, s["rect"]) for s in model["screens"]]]
+    else:
+        rects = [s.rect for s in connected if s.primary]
+    return any(r[0] <= point[0] < r[2] and r[1] <= point[1] < r[3] for r in rects)
+
+
 def _predict_screens(model, f):
     placed = model.get("_placed") or [(s, s["rect"]) for s in model["screens"]]
     guesses, away = [], []

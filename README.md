@@ -14,7 +14,27 @@
 
 > [!NOTE]
 > This is a fork of [raspy135/TabunKoko](https://github.com/raspy135/TabunKoko). It adds **[iPhone as the camera](#iphone-as-the-camera)** over your local network and **[full multi-monitor support](#several-monitors)**.
-> 日本語: [raspy135/TabunKoko](https://github.com/raspy135/TabunKoko) のフォークです。**iPhone をカメラにする機能**（同じ Wi-Fi 内・アプリ不要）と、**複数モニターでの視線入力**を追加しています。
+> The idea and the app are the original author's work.
+
+### 日本語
+
+見て、右Alt、出てきた文字を押すだけでクリックできる Windows アプリ [TabunKoko](https://github.com/raspy135/TabunKoko) のフォークです。追加したのは次の2つだけです。
+
+- **iPhone をカメラにできる** — 同じ Wi-Fi で QR コードを読むだけ。アプリもケーブルも Web カメラも不要
+- **複数モニター対応** — 画面ごとに視線を合わせるので、横の画面でも使える
+
+**始め方**（64ビットの Windows 10 / 11）
+
+```
+winget install Python.Python.3.11
+git clone https://github.com/hyuma7/TabunKoko.git
+cd TabunKoko
+.\Start.cmd
+```
+
+初回だけ、必要なライブラリと認識モデルを自動でダウンロードします（数分かかります）。起動したら「カメラ」で iPhone を選び、QR コードを読み取って、キャリブレーションをしてください。
+
+ライセンスは[本家](https://github.com/raspy135/TabunKoko)の条件に従います（**非商用のみ**）。
 
 ---
 
@@ -30,13 +50,18 @@ Press <kbd>Right Alt</kbd> again to rescan, or <kbd>Esc</kbd> to cancel. It work
 
 ## Get started
 
-This fork has no ready-made ZIP yet, so it runs from source with [Python 3.11](https://www.python.org/downloads/release/python-3119/) (64-bit).
+1. Install 64-bit Python 3.11, get the code and start it:
 
-1. Download this repository (Code → Download ZIP) and extract it
-2. Download **TabunKoko-win64.zip** from the [original releases](https://github.com/raspy135/TabunKoko/releases) and copy only its `models` folder into this folder
-3. Double-click **Start.cmd**. The first start installs the required packages
-4. Choose **Webcam** or **iPhone** next to "Camera"
-5. Press **Calibrate** and follow the dots, about 55 seconds per monitor. When the header says "Ready", you're set
+   ```
+   winget install Python.Python.3.11
+   git clone https://github.com/hyuma7/TabunKoko.git
+   cd TabunKoko
+   .\Start.cmd
+   ```
+
+2. The first start downloads the required packages and the two models, which takes a few minutes. After that, double-click **Start.cmd**
+3. Choose **Webcam** or **iPhone** next to "Camera"
+4. Press **Calibrate** and follow the dots, about 55 seconds per monitor. When the header says "Ready", you're set
 
 > [!TIP]
 > Hints may land a little off right after calibration. TabunKoko learns from where you click and corrects itself as you use it.
@@ -130,6 +155,8 @@ Turn gestures on or off with the button at the top right of the main window or <
 
 TabunKoko is free for **non-commercial use only**. The gaze model, [UniGaze](https://github.com/ut-vision/UniGaze), doesn't allow commercial use, so you can't use TabunKoko commercially or sell it. Buttons are detected with [AetherUI](https://github.com/minpeter/aether) (Apache-2.0). Terms and authors are in [THIRD_PARTY_NOTICES.md](licenses/THIRD_PARTY_NOTICES.md).
 
+This fork adds no terms of its own: the terms of the [original project](https://github.com/raspy135/TabunKoko) apply to everything here.
+
 <details>
 <summary><b>Run from source</b></summary>
 
@@ -137,8 +164,7 @@ TabunKoko is free for **non-commercial use only**. The gaze model, [UniGaze](htt
 
 To run the code you need 64-bit Windows and Python 3.11.
 
-1. The two models aren't in this repository. Copy the `models` folder from the [original release ZIP](https://github.com/raspy135/TabunKoko/releases) into this folder
-2. Run `Start.cmd`. The first run installs the required packages, and that is the only time it goes online
+Run `Start.cmd`. The first run installs the required packages and gets the two models from the [original release](https://github.com/raspy135/TabunKoko/releases), because they are too large for Git. That is the only time it goes online.
 
 The app starts from `shortcuts.py`. To run the tests and build the ZIP:
 

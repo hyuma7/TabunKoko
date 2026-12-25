@@ -3308,7 +3308,7 @@ class Panel(tk.Tk):
                 and not self.calibrating and self.finish is None and not self.pointer.active
                 and time.monotonic() - self.own_click_at > .4):
             pt_click = wintypes.POINT()
-            if user.GetCursorPos(ctypes.byref(pt_click)):
+            if user.GetCursorPos(ctypes.byref(pt_click)) and gaze.covers(self.gaze_model, (pt_click.x, pt_click.y), self.screens):
                 self.click_learn = (time.monotonic(), pt_click.x, pt_click.y)
         self.mouse_down = mouse_now
         if self.binding_hint_key:

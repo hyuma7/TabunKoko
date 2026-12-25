@@ -133,6 +133,13 @@ class GazeOnSeveralMonitors(unittest.TestCase):
         self.assertEqual(gaze.place(loaded, [MAIN, LEFT]), 2)
         np.testing.assert_allclose(gaze.predict(loaded, rows), before, atol=.5)
 
+    def test_clicks_count_only_on_calibrated_monitors(self):
+        model = dict(self.model)
+        gaze.place(model, [MAIN])
+        for m in (model, self.main_only):
+            self.assertTrue(gaze.covers(m, (100, 100), [MAIN, LEFT]))
+            self.assertFalse(gaze.covers(m, (-100, 100), [MAIN, LEFT]))
+
     def test_older_single_monitor_file_still_works(self):
         self.assertEqual(gaze.place(self.main_only, [MAIN, LEFT]), 1)
         self.assertEqual(gaze.place(None, [MAIN]), 0)
