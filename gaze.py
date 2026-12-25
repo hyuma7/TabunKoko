@@ -124,6 +124,11 @@ def has_discrete_gpu(min_vram_mb=2048):
     return _DISCRETE_GPU
 
 
+# Every model shares this lock, for loading and for running. Two DirectML sessions
+# used at the same time from different threads crash inside the GPU driver.
+GPU_LOCK = threading.RLock()
+
+
 def ort_providers(use_gpu=True):
     """Return ordered ONNX Runtime execution providers (GPU first when enabled)."""
     try:
@@ -150,7 +155,8 @@ def make_ort_session(model_path, use_gpu=True, cpu_threads=4):
         # DirectML requires sequential execution and disabled memory pattern for stability.
         so.enable_mem_pattern = False
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    return ort.InferenceSession(str(model_path), sess_options=so, providers=providers)
+    with GPU_LOCK:
+        return ort.InferenceSession(str(model_path), sess_options=so, providers=providers)
 
 # A generic face (mm, image axes: x right, y down) for geometric fallback.
 FACE_POINTS = {1: (0., 0., 0.), 152: (0., 330., -65.), 33: (-225., -170., -135.),
@@ -209,7 +215,7 @@ class UniGazeNet:
         self.model_path = model_path or _find_unigaze_model()
         self.use_gpu = bool(use_gpu)
         self.provider = "CPUExecutionProvider"
-        self.lock = threading.Lock()
+        self.lock = GPU_LOCK
         self.f_pts = _OneEuro(2.0, 0.05)
         self._load_session()
 

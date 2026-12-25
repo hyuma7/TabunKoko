@@ -437,7 +437,8 @@ class OmniDetector:
         self.model_path = model_path
         self.use_gpu = bool(use_gpu)
         self.provider = "CPUExecutionProvider"
-        self.lock = threading.Lock()
+        from gaze import GPU_LOCK
+        self.lock = GPU_LOCK
         self._load_session()
 
     def _load_session(self):

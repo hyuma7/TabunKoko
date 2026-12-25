@@ -164,6 +164,33 @@ class GazeClickTests(unittest.TestCase):
         self.assertFalse(should_park_cursor((620, 400), (500, 400)))
         self.assertFalse(should_park_cursor(None, (500, 400)))
 
+    def test_models_never_use_the_gpu_at_the_same_time(self):
+        import threading
+        import time
+        import gaze
+        import gaze_click
+        busy, overlaps = [], []
+
+        class Session:
+            def run(self, *_):
+                if busy:
+                    overlaps.append(1)
+                busy.append(1)
+                time.sleep(.004)
+                busy.pop()
+
+        look = gaze.UniGazeNet(model_path="missing", use_gpu=False)
+        find = gaze_click.AetherDetector(model_path="missing", use_gpu=False)
+        look.sess = find.session = Session()
+        find.input_name = "images"
+        self.assertIs(look.lock, find.lock)
+        threads = [threading.Thread(target=lambda f=f: [f() for _ in range(12)]) for f in (look.warmup, find.warmup)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(overlaps, [])
+
     def test_face_missing_waits_for_blinks_but_not_forever(self):
         from shortcuts import face_missing
         self.assertFalse(face_missing(0., 0))          # hotkey not pressed

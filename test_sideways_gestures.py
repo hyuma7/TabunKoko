@@ -2,7 +2,7 @@
 import math
 from types import SimpleNamespace as NS
 import unittest
-from shortcuts import (DistanceGate, FaceGuard, Gestures, HandTracker, MotionWake,
+from shortcuts import (SideCheck, DistanceGate, FaceGuard, Gestures, HandTracker, MotionWake,
                        Pinch, finger_pose, in_ignore_zones, load_ignore_zones,
                        load_settings, pinch_brake, save_ignore_zones, save_settings, vk_label)
 
@@ -97,6 +97,56 @@ class HandTrackerTests(unittest.TestCase):
         self.assertIsNotNone(res["Right"])
         self.assertIsNotNone(res["Left"])
         self.assertGreater(res["Right"][0].landmark[0].x, res["Left"][0].landmark[0].x)
+
+
+class SideCheckTests(unittest.TestCase):
+    """Confidence values are from a recording: a left hand drinking from a can, and right-hand swipes."""
+
+    @staticmethod
+    def play(scores, action_at, dt=1 / 58):
+        check, out = SideCheck(), []
+        for i, conf in enumerate(scores):
+            check.see(conf, i * dt)
+            got = check.gate("left" if i == action_at else None, i * dt)
+            if got:
+                out.append((got, i - action_at))
+        return out
+
+    def test_other_hand_holding_a_can_does_not_swipe(self):
+        can = [.52, .50, .82, .80, .61, .72, .59, .76, .63, .86, .84] + [.8] * 20
+        self.assertEqual(self.play(can, 10), [])
+        can = [.97, .94, .91, .94, .96, .96, .94, .91, .94, .95, .94, .92] + [.93] * 20
+        self.assertEqual(self.play(can, 11), [])
+
+    def test_real_swipe_passes_at_once_or_after_a_blink(self):
+        steady = [.98] * 20
+        self.assertEqual(self.play(steady, 10), [("left", 0)])
+        entering = [.82, .92, .83, .65, .90, .97, .98, .94, .98] + [.99] * 12
+        got = self.play(entering, 8)
+        self.assertEqual([a for a, _ in got], ["left"])
+        self.assertLessEqual(got[0][1], 5)      # frames, under .1 s
+
+    def test_trusted_hand_stays_quick_when_it_turns_edge_on(self):
+        self.assertEqual(self.play([.98] * 10 + [.6] * 20, 25), [("left", 0)])
+
+    def test_trust_ends_when_the_hand_leaves_or_turns_out_to_be_the_other(self):
+        check = SideCheck()
+        for i in range(10):
+            check.see(.99, i / 58)
+        self.assertTrue(check.sure(.17))
+        self.assertFalse(check.sure(2.))
+        check.see(.7, 2.)
+        self.assertFalse(check.sure(2.))
+        for i in range(20):
+            check.see(.99 if i < 8 else .1, 3 + i / 58)
+        self.assertFalse(check.sure(3 + 19 / 58))
+
+    def test_tracker_reports_confidence_for_the_assigned_side(self):
+        tr = HandTracker()
+        tr.assign(fake_found([("Right", 0.97, 0.72, 0.5)]), 0.0)
+        self.assertAlmostEqual(tr.conf["Right"], .97)
+        tr.assign(fake_found([("Left", 0.60, 0.74, 0.5)]), 0.04)   # kept as Right by continuity
+        self.assertAlmostEqual(tr.conf["Right"], .40)
 
 
 class SidewaysGestureTests(unittest.TestCase):

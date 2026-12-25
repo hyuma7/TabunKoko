@@ -98,6 +98,7 @@ class HandTracker:
 
     def reset(self):
         self.last = {"Right": None, "Left": None}  # (time, (cx, cy), span)
+        self.conf = {"Right": 0., "Left": 0.}      # how sure MediaPipe is that each hand is that side
 
     def _continuity(self, side, xy, span, now):
         prev = self.last.get(side)
@@ -134,6 +135,7 @@ class HandTracker:
                     side = "Right" if xy[0] >= .5 else "Left"
             out[side] = (image, world)
             self.last[side] = (now, xy, span)
+            self.conf[side] = score if label == side else 1. - score
             return out
         # Two (or more) hands: choose the highest-scoring (Right, Left) pairing.
         best_score, best_pair = -math.inf, None
@@ -154,7 +156,59 @@ class HandTracker:
             out["Left"] = (l[4], l[5])
             self.last["Right"] = (now, r[2], r[3])
             self.last["Left"] = (now, l[2], l[3])
+            self.conf["Right"] = r[1] if r[0] == "Right" else 1. - r[1]
+            self.conf["Left"] = l[1] if l[0] == "Left" else 1. - l[1]
         return out
+
+
+class SideCheck:
+    """Let a gesture through only while the hand is clearly the chosen one.
+
+    The back of a left hand looks like the palm of a right one; the thumb tells
+    them apart. Holding a can hides it, and the label then wavers (around .5-.9)
+    while a real swipe settles at .98 or more. A hand that has just come into view may
+    need a moment, so its gesture waits up to WAIT seconds instead of being lost.
+    Once recognised, a hand stays trusted while it is in view: turning it edge-on
+    lowers the score too, and swipes must not get sluggish.
+    """
+    WINDOW, SURE, MIN_FRAMES = .25, .97, 3
+    WAIT, GAP = .20, .45
+
+    def __init__(self):
+        self.scores = deque()
+        self.trusted = False
+        self.pending = None     # (action, time)
+
+    def see(self, conf, now):
+        """Call for every frame that shows the chosen hand."""
+        if self.scores and now - self.scores[-1][0] > self.GAP:
+            self.scores.clear()
+            self.trusted = False
+        self.scores.append((now, conf))
+        while now - self.scores[0][0] > self.WINDOW:
+            self.scores.popleft()
+        ranked = sorted(c for _, c in self.scores)
+        middle = ranked[len(ranked) // 2]
+        if len(ranked) >= self.MIN_FRAMES and middle >= self.SURE:
+            self.trusted = True
+        elif middle < .5:       # it was the other hand after all
+            self.trusted = False
+
+    def sure(self, now):
+        return self.trusted and now - self.scores[-1][0] <= self.GAP
+
+    def gate(self, action, now):
+        if action:
+            self.pending = (action, now)
+        if self.pending is None:
+            return None
+        action, since = self.pending
+        if self.sure(now):
+            self.pending = None
+            return action
+        if now - since >= self.WAIT:
+            self.pending = None
+        return None
 
 
 def selected_hand(found, side):
@@ -1042,6 +1096,17 @@ def face_missing(waited, frames):
     return waited > 1.8 or (waited > .8 and frames >= 12)
 
 
+def end_process():
+    """End at once, without the clean-up Windows runs inside each DLL.
+
+    os._exit() kills the camera's helper threads first and then lets OpenCV close the camera,
+    which can wait for those threads forever and leave a dead pythonw.exe behind."""
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    kernel.TerminateProcess(kernel.GetCurrentProcess(), 0)
+
+
 class LatestFrameGrabber:
     """Continuously drains cap.read() on a tiny reader thread so Media Foundation
     (CAP_MSMF) at 60 fps never queues up 0.5-1.5 s of stale buffered frames."""
@@ -1218,6 +1283,7 @@ class Panel(tk.Tk):
         self.hint_queue = queue.Queue()
         self.hint_gaze_req = False
         self.hint_gaze_since = 0.
+        self.main_sure = False     # the chosen hand is clearly that hand, not the other one holding something
         self.hint_no_face = 0      # camera frames without a face since the hotkey was pressed
         self.hint_busy = False
         self.hint_seq = 0
@@ -1280,7 +1346,8 @@ class Panel(tk.Tk):
         self.overlay = Overlay(self, (CARD, BORDER_HI, TEXT, MUTED, ACCENT, WARN))
         self.hint_overlay = CandidateOverlay(self, (CARD, BORDER_HI, TEXT, MUTED, ACCENT, WARN))
         self.after(50, lambda: self.apply_dwm_dark(self))
-        threading.Thread(target=self.capture,daemon=True).start()
+        self.capture_thread = threading.Thread(target=self.capture, daemon=True)
+        self.capture_thread.start()
         threading.Thread(target=self.dispatch,daemon=True).start()
         self.protocol("WM_DELETE_WINDOW",self.close)
         self.after(30,self.poll)
@@ -2119,7 +2186,8 @@ class Panel(tk.Tk):
         self.diag.close()
         self.destroy()
         if getattr(self, "_exit_on_close", False):
-            os._exit(0)
+            self.capture_thread.join(timeout=2.5)    # lets the camera close properly
+            end_process()
 
     def switch(self):
         if not self.camera_ready:
@@ -2174,6 +2242,7 @@ class Panel(tk.Tk):
             prev_loop_t = None
             last_hand_log = -math.inf
             recog = Gestures()
+            side_check = SideCheck()
             tracker = HandTracker()
             main_dist = DistanceGate()
             other_dist = DistanceGate()
@@ -2335,6 +2404,7 @@ class Panel(tk.Tk):
                     palm_only = self.palm_only_on
                     if chosen is not None:
                         image_hand, world_hand = chosen
+                        side_check.see(tracker.conf[side], now)
                         pts = image_hand.landmark
                         img_xy = [(p.x * w, p.y * h) for p in pts]
                         raw_size = max(math.hypot(img_xy[9][0] - img_xy[0][0], img_xy[9][1] - img_xy[0][1]),
@@ -2551,7 +2621,7 @@ class Panel(tk.Tk):
                     if epoch != self.epoch:
                         if hold.release():
                             self.pointer_mode(False)
-                        epoch, recog = self.epoch, Gestures()
+                        epoch, recog, side_check = self.epoch, Gestures(), SideCheck()
                         tracker.reset()
                         gaze_warmup.clear()
                     now = time.monotonic()
@@ -2596,6 +2666,9 @@ class Panel(tk.Tk):
                     diag = {} if self.diag.enabled else None
                     action = recog.step(pose, x, y, size, now, typing or near_face_main,
                                         palm_xy=right_palm, hand_axis=hand_axis, tip_xy=r_tip, diag=diag)
+                    seen_action = action
+                    action = side_check.gate(action, now)
+                    self.main_sure = side_check.sure(now)
                     if self.diag.enabled:
                         dt_ms = round((now - prev_loop_t) * 1000) if prev_loop_t is not None else 0
                         prev_loop_t = now
@@ -2610,6 +2683,9 @@ class Panel(tk.Tk):
                                 rec["pxy"] = [round(right_palm[0], 1), round(right_palm[1], 1)]
                             if r_tip is not None:
                                 rec["txy"] = [round(r_tip[0], 1), round(r_tip[1], 1)]
+                                rec["conf"] = round(tracker.conf[side], 2)
+                            if seen_action and not action:
+                                rec["held"] = seen_action
                             if too_far:
                                 rec["gate"] = "too_far"
                             elif ui_pose == "kb":
@@ -3098,7 +3174,7 @@ class Panel(tk.Tk):
         now_ui = time.monotonic()
         show_hints = (
             self.enabled and self.swipe_on and not in_ptr and self.latest is not None
-            and not self.latest[3] and self.latest[1] in ("open", "one"))
+            and not self.latest[3] and self.latest[1] in ("open", "one") and self.main_sure)
         if show_hints:
             self.hint_hide_at = now_ui + .25
             fg = user.GetForegroundWindow()
@@ -3125,5 +3201,5 @@ if __name__ == "__main__":
     app = Panel()
     app._exit_on_close = True
     app.mainloop()
-    # Ensure MSMF/COM/hook worker teardown never leaves a zombie pythonw.exe behind.
-    os._exit(0)
+    # Camera/COM/hook clean-up must never leave a dead pythonw.exe behind.
+    end_process()
