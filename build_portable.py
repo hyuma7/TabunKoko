@@ -18,6 +18,7 @@ APP_FILES = (
     "TabunKoko.vbs",
     "Start.cmd",
     "README.md",
+    "assets/header.svg",
     "requirements.txt",
     "shortcuts.py",
     "engine.py",
@@ -101,6 +102,7 @@ def build():
     for f in APP_FILES:
         src = os.path.join(ROOT, f)
         if os.path.isfile(src):
+            os.makedirs(os.path.dirname(os.path.join(STAGE, f)), exist_ok=True)
             shutil.copy2(src, os.path.join(STAGE, f))
 
     # 2. Models and their licences
